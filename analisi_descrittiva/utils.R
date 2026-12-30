@@ -88,33 +88,6 @@ mediana_ordinale <- function(x) {
   names(f)[which(f >= 0.5)[1]]
 }
 
-# Le due funzioni seguenti (chi-quadro di indipendenza, test di Fisher, V di Cramér) servono solo
-# ai vecchi script di RQ3: vanno eliminate quando RQ3 sarà riscritta.
-# Testa l'associazione tra una variabile categorica x e il target y: chi-quadro se le frequenze attese sono tutte >= 5, altrimenti test esatto di Fisher
-screen_categorical <- function(x, y) {
-  tab <- table(x, y)
-  atteso <- suppressWarnings(chisq.test(tab, correct = FALSE)$expected)
-  if (any(atteso < 5)) {
-    test <- tryCatch(
-      fisher.test(tab),
-      error = function(e) fisher.test(tab, simulate.p.value = TRUE, B = 10000)
-    )
-    metodo <- "fisher"
-  } else {
-    test <- chisq.test(tab)
-    metodo <- "chi-quadro"
-  }
-  data.frame(metodo = metodo, p_value = unname(test$p.value), cramer_v = cramer_v(tab))
-}
-
-# Calcola il V di Cramer, forza dell'associazione tra due variabili categoriche, a partire da una tabella di contingenza
-cramer_v <- function(tab) {
-  chi2 <- suppressWarnings(chisq.test(tab, correct = FALSE)$statistic)
-  n <- sum(tab)
-  k <- min(nrow(tab), ncol(tab))
-  as.numeric(sqrt(chi2 / (n * (k - 1))))
-}
-
 # Colori comuni a tutte le figure
 colori <- c(blu = "#2a78d6", arancio = "#eb6834", verde = "#34a853", giallo = "#f9ab00",
             grigio = "#7f7f7f")
@@ -240,6 +213,110 @@ boxplot_rule <- function(x) {
   iqr <- q[2] - q[1]
   c(Q1 = q[1], Q3 = q[2], limite_inf = q[1] - 1.5 * iqr, limite_sup = q[2] + 1.5 * iqr,
     n_anomali = sum(x < q[1] - 1.5 * iqr | x > q[2] + 1.5 * iqr))
+}
+
+# --- Inferenza: stime, intervalli di confidenza e test calcolati dalle formule ---------------------
+
+# Quantile della normale standard che lascia a destra un'area alpha/2
+z_critico <- function(livello) qnorm(1 - (1 - livello) / 2)
+
+# Intervallo per la media di una popolazione normale con varianza non nota (pivot di Student)
+ic_media <- function(x, livello = 0.95) {
+  n <- length(x)
+  t <- qt(1 - (1 - livello) / 2, df = n - 1)
+  c(stima = mean(x), inf = mean(x) - t * sd(x) / sqrt(n), sup = mean(x) + t * sd(x) / sqrt(n))
+}
+
+# Intervallo per la varianza di una popolazione normale con media non nota (pivot chi-quadrato)
+ic_varianza <- function(x, livello = 0.95) {
+  n <- length(x)
+  a <- 1 - livello
+  c(stima = var(x), inf = (n - 1) * var(x) / qchisq(1 - a / 2, df = n - 1),
+    sup = (n - 1) * var(x) / qchisq(a / 2, df = n - 1))
+}
+
+# Intervallo approssimato per il parametro p di una Bernoulli (grandi campioni): gli estremi
+# sono le radici di (n + z^2) p^2 - (2 n m + z^2) p + n m^2 = 0, con m frequenza dei successi
+ic_bernoulli <- function(x, livello = 0.95) {
+  n <- length(x)
+  m <- mean(x)
+  z <- z_critico(livello)
+  radici <- sort(Re(polyroot(c(n * m^2, -(2 * n * m + z^2), n + z^2))))
+  c(stima = m, inf = radici[1], sup = radici[2])
+}
+
+# Intervallo approssimato per la differenza fra le medie di due popolazioni con varianze non note
+# (grandi campioni): (m1 - m2) +/- z * sqrt(s1^2 / n1 + s2^2 / n2)
+ic_diff_medie <- function(x, y, livello = 0.95) {
+  d <- mean(x) - mean(y)
+  e <- z_critico(livello) * sqrt(var(x) / length(x) + var(y) / length(y))
+  c(stima = d, inf = d - e, sup = d + e)
+}
+
+# Intervallo approssimato per la differenza fra i parametri di due Bernoulli (grandi campioni)
+ic_diff_proporzioni <- function(x, y, livello = 0.95) {
+  p1 <- mean(x)
+  p2 <- mean(y)
+  e <- z_critico(livello) * sqrt(p1 * (1 - p1) / length(x) + p2 * (1 - p2) / length(y))
+  c(stima = p1 - p2, inf = p1 - p2 - e, sup = p1 - p2 + e)
+}
+
+# Esito di un test con la statistica osservata, la regione di accettazione e il p-value.
+# alternativa: "bilaterale", "minore" (H1: parametro < valore) o "maggiore" (H1: parametro > valore)
+esito_test <- function(statistica, alpha, alternativa, quantile, probabilita) {
+  if (alternativa == "bilaterale") {
+    acc <- c(quantile(alpha / 2), quantile(1 - alpha / 2))
+    p <- 2 * min(probabilita(statistica), 1 - probabilita(statistica))
+  } else if (alternativa == "minore") {
+    acc <- c(quantile(alpha), Inf)
+    p <- probabilita(statistica)
+  } else {
+    acc <- c(-Inf, quantile(1 - alpha))
+    p <- 1 - probabilita(statistica)
+  }
+  list(statistica = statistica, accettazione = acc, p_value = p,
+       decisione = if (statistica > acc[1] && statistica < acc[2]) "si accetta H0" else "si rifiuta H0")
+}
+
+# Test sulla media di una popolazione normale con varianza non nota: T = (m - mu0) / (s / sqrt(n))
+test_media <- function(x, mu0, alternativa = "bilaterale", alpha = 0.05) {
+  n <- length(x)
+  t <- (mean(x) - mu0) / (sd(x) / sqrt(n))
+  esito_test(t, alpha, alternativa, function(q) qt(q, df = n - 1), function(s) pt(s, df = n - 1))
+}
+
+# Test per grandi campioni sul parametro di una Bernoulli: Z = (m - p0) / sqrt(p0 (1 - p0) / n)
+test_bernoulli <- function(x, p0, alternativa = "bilaterale", alpha = 0.05) {
+  z <- (mean(x) - p0) / sqrt(p0 * (1 - p0) / length(x))
+  esito_test(z, alpha, alternativa, qnorm, pnorm)
+}
+
+# Criterio del chi-quadrato per il buon adattamento, bilaterale: si accetta H0 se la statistica
+# cade fra i quantili alpha/2 e 1 - alpha/2 della chi-quadrato con r - k - 1 gradi di libertà
+# (r classi, k parametri stimati). Un valore troppo piccolo indica un adattamento troppo perfetto
+chi2_adattamento <- function(osservate, attese, k_stimati, alpha = 0.05) {
+  gl <- length(osservate) - k_stimati - 1
+  chi2 <- sum((osservate - attese)^2 / attese)
+  c(esito_test(chi2, alpha, "bilaterale", function(q) qchisq(q, df = gl),
+               function(s) pchisq(s, df = gl)), gradi_liberta = gl)
+}
+
+# Accorpa ogni classe con frequenza attesa sotto 5 alla classe vicina più piccola, finché tutte
+# le attese sono almeno 5. Le classi sono in ordine: da e a sono il primo e l'ultimo valore
+# (o gli estremi dell'intervallo) di ciascuna classe, e servono a costruire le etichette
+accorpa_classi <- function(osservate, attese, da, a = da, intervalli = FALSE) {
+  force(a)  # copia le etichette subito, prima che il ciclo modifichi da
+  while (length(attese) > 2 && min(attese) < 5) {
+    i <- which.min(attese)
+    j <- if (i == 1) 2 else if (i == length(attese)) i - 1 else
+      i + ifelse(attese[i - 1] < attese[i + 1], -1, 1)
+    osservate[j] <- osservate[j] + osservate[i]
+    attese[j] <- attese[j] + attese[i]
+    if (i < j) da[j] <- da[i] else a[j] <- a[i]
+    osservate <- osservate[-i]; attese <- attese[-i]; da <- da[-i]; a <- a[-i]
+  }
+  etichette <- if (intervalli) paste0("[", da, "; ", a, ")") else ifelse(da == a, da, paste0(da, "–", a))
+  list(osservate = osservate, attese = attese, etichette = etichette)
 }
 
 # Rilegge il dataset preparato e gli riassegna i tipi
