@@ -120,20 +120,34 @@ plot_pareto <- function(x, main = "") {
   mtext("frequenza relativa cumulata", side = 4, line = 3.5)
 }
 
-# Istogramma con densità kernel, boxplot e funzione di distribuzione empirica di una variabile
-# quantitativa, affiancati
-plot_quantitative <- function(x, nome, unita = "") {
+# Caratteri ingranditi, per figure che restano leggibili anche ridotte nella pagina
+par_leggibile <- function(mar = c(5, 5, 4, 2)) {
+  par(mar = mar, cex.main = 1.5, cex.lab = 1.4, cex.axis = 1.25)
+}
+
+# Le tre figure di una variabile quantitativa, ciascuna in un file: istogramma con densità kernel,
+# boxplot e funzione di distribuzione empirica. I file si chiamano <prefisso>_istogramma.png,
+# <prefisso>_boxplot.png e <prefisso>_fde.png
+salva_quantitativa <- function(x, nome, unita, prefisso, dir) {
   etichetta <- if (unita == "") nome else paste0(nome, " (", unita, ")")
-  par(mfrow = c(1, 3), mar = c(5, 5, 4, 1), cex.main = 1.4, cex.lab = 1.3, cex.axis = 1.2)
-  dens <- density(x)
-  # L'asse verticale deve contenere sia le barre sia la curva di densità
-  altezza_max <- max(hist(x, plot = FALSE)$density, dens$y)
-  hist(x, freq = FALSE, col = colori["blu"], border = "white", main = paste("Istogramma di", nome),
-       xlab = etichetta, ylab = "densità", ylim = c(0, altezza_max * 1.05))
-  lines(dens, col = colori["arancio"], lwd = 2)
-  boxplot(x, col = colori["blu"], main = paste("Boxplot di", nome), ylab = etichetta)
-  plot(ecdf(x), do.points = FALSE, verticals = TRUE, col = colori["blu"], lwd = 2,
-       main = paste("Funzione di distribuzione empirica di", nome), xlab = etichetta, ylab = "F(x)")
+  salva_png(paste0(prefisso, "_istogramma.png"), dir = dir, disegna = function() {
+    par_leggibile()
+    dens <- density(x)
+    # L'asse verticale deve contenere sia le barre sia la curva di densità
+    altezza_max <- max(hist(x, plot = FALSE)$density, dens$y)
+    hist(x, freq = FALSE, col = colori["blu"], border = "white", main = paste("Istogramma di", nome),
+         xlab = etichetta, ylab = "densità", ylim = c(0, altezza_max * 1.05))
+    lines(dens, col = colori["arancio"], lwd = 3)
+  })
+  salva_png(paste0(prefisso, "_boxplot.png"), dir = dir, disegna = function() {
+    par_leggibile()
+    boxplot(x, col = colori["blu"], main = paste("Boxplot di", nome), ylab = etichetta, horizontal = FALSE)
+  })
+  salva_png(paste0(prefisso, "_fde.png"), dir = dir, disegna = function() {
+    par_leggibile()
+    plot(ecdf(x), do.points = FALSE, verticals = TRUE, col = colori["blu"], lwd = 3,
+         main = paste("Funzione di distribuzione empirica di", nome), xlab = etichetta, ylab = "F(x)")
+  })
 }
 
 # Origine di ogni riga: "questionario" oppure "SMOTE".

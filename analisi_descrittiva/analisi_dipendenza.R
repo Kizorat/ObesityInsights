@@ -73,12 +73,15 @@ for (v in c("Height", "Weight")) {
   cat(v, ": mediane", round(tapply(quest[[v]], quest$Gender, median), 2),
       " IQR", round(tapply(quest[[v]], quest$Gender, IQR), 2), "\n")
 }
-salva_png("altezza_peso_per_sesso.png", larghezza = 1000, altezza = 500, dir = dir_fig, disegna = function() {
-  par(mfrow = c(1, 2))
+salva_png("altezza_per_sesso.png", dir = dir_fig, disegna = function() {
+  par_leggibile()
   boxplot(Height ~ Gender, data = quest, notch = TRUE, col = colori[c("arancio", "blu")],
-          main = "Altezza per sesso", ylab = "altezza (m)")
+          main = "Altezza per sesso", xlab = "sesso", ylab = "altezza (m)")
+})
+salva_png("peso_per_sesso.png", dir = dir_fig, disegna = function() {
+  par_leggibile()
   boxplot(Weight ~ Gender, data = quest, notch = TRUE, col = colori[c("arancio", "blu")],
-          main = "Peso per sesso", ylab = "peso (kg)")
+          main = "Peso per sesso", xlab = "sesso", ylab = "peso (kg)")
 })
 
 # --- Tabelle di contingenza: sesso e abitudini -------------------------------------------

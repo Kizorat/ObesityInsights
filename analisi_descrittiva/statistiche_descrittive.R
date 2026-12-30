@@ -20,8 +20,7 @@ save_processed(data.frame(variabile = indici$variabile, round(indici[-1], 4)), "
 
 unita <- c(Age = "anni", Height = "m", Weight = "kg", BMI = "kg/m²")
 for (v in get_quantitative_vars()) {
-  salva_png(paste0("quantitativa_", v, ".png"), larghezza = 1300, altezza = 430, dir = dir_fig,
-            disegna = function() plot_quantitative(quest[[v]], v, unita[[v]]))
+  salva_quantitativa(quest[[v]], v, unita[[v]], prefisso = paste0("quantitativa_", v), dir = dir_fig)
 }
 
 # La media è sensibile ai valori estremi, la mediana no: per l'età, la variabile
