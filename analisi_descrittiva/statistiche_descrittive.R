@@ -9,7 +9,34 @@ df_raw <- load_raw_data()
 dim(df_raw) # numero di righe e colonne
 str(df_raw) # tipo di ciascuna colonna
 head(df_raw, 3) # prime 3 righe
+# Ultime 3 righe: a differenza delle prime, hanno valori con molte cifre decimali.
+# Le stampo come data frame a piena precisione, perché la stampa di una tibble arrotonda e li nasconderebbe
+print(as.data.frame(tail(df_raw, 3)), digits = 10)
 dplyr::glimpse(df_raw) # anteprima compatta di tutte le colonne
+
+# Coerenza fra il tipo delle variabili e i valori osservati.
+# FCVC, NCP, CH2O, FAF e TUE sono domande del questionario a risposta chiusa: per tipo (dispensa 2.1)
+# sono variabili discrete ordinali, quindi la loro tabella di frequenze (2.2) dovrebbe avere 3 o 4 modalità
+scale_q <- get_questionnaire_scales()
+
+cat("\nScale del questionario: modalità attese contro valori distinti osservati\n")
+print(data.frame(
+  variabile = names(scale_q),
+  modalita_attese = lengths(scale_q),
+  valori_distinti = sapply(names(scale_q), function(v) length(unique(df_raw[[v]]))),
+  pct_non_interi = sapply(names(scale_q), function(v) pct_non_integer(df_raw[[v]])),
+  row.names = NULL
+))
+
+# Per risposte discrete anche i quartili (4.4) dovrebbero cadere su valori interi
+cat("\nQuartili delle scale del questionario\n")
+print(round(t(sapply(df_raw[names(scale_q)], quantile, probs = c(0.25, 0.5, 0.75))), 3))
+
+# Altezza e peso dichiarati da chi compila hanno al più 2 decimali (metri) e 1 decimale (kg)
+cat("\nCifre decimali di Height\n")
+print(table(cifre_decimali = count_decimals(df_raw$Height)))
+cat("\nCifre decimali di Weight\n")
+print(table(cifre_decimali = count_decimals(df_raw$Weight)))
 
 # Ricarico il dataset e aggiungo il BMI, serve solo per i grafici di questo script
 df <- load_raw_data()

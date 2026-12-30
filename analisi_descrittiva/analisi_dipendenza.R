@@ -6,7 +6,7 @@ source(here::here("analisi_descrittiva", "setup.R"))
 
 # Carico il dataset con le features ingegnerizzate, o lo ricreo se data_quality.R non e' stato eseguito
 df <- tryCatch(
-  load_processed("df_features"),
+  load_features(),
   error = function(e) engineer_features(load_raw_data())
 )
 

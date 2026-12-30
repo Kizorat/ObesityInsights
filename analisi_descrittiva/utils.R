@@ -51,6 +51,17 @@ pct_non_integer <- function(x) {
   round(mean(x != round(x)) * 100, 1)
 }
 
+# Modalità di risposta previste dal questionario per le scale FCVC, NCP, CH2O, FAF e TUE: sono domande a risposta chiusa, quindi variabili discrete ordinali
+get_questionnaire_scales <- function() {
+  list(FCVC = 1:3, NCP = 1:4, CH2O = 1:3, FAF = 0:3, TUE = 0:2)
+}
+
+# Conta le cifre decimali di ciascun valore di x, fino a 6 (la precisione massima presente nel file)
+count_decimals <- function(x) {
+  testo <- sub("0+$", "", sprintf("%.6f", x))
+  nchar(sub("^[^.]*\\.", "", testo))
+}
+
 # Costruisce una tabella riassuntiva (media, mediana, sd, min, max, asimmetria, ecc.) per ciascuna variabile continua indicata
 describe_continuous <- function(df, vars = get_continuous_vars()) {
   righe <- lapply(vars, function(v) {
@@ -137,31 +148,88 @@ plot_categorical <- function(x, main = "") {
   }
 }
 
-# Applica le trasformazioni di feature engineering al dataset grezzo: BMI, arrotondamento delle variabili quasi-Likert, factor per le categoriche accorpando CALC=Always, troppo rara, con Frequently, e target come fattore No/Yes
+# Origine di ogni riga: "questionario" oppure "SMOTE".
+# SMOTE genera x_nuovo = (1 - lambda) x_i + lambda x_vicino con lambda ~ U(0,1) (SAD_full, def. 15.3.3):
+# un valore intero esce solo se i due record di partenza coincidono, quindi le righe con decimali in età
+# o nelle scale del questionario sono interpolazioni. Nel file le righe intere formano un blocco iniziale
+# contiguo: sono questionari le righe fino all'ultima di quel blocco, generate tutte le successive.
+# Va applicata al file nell'ordine originale, prima di qualunque riordino o filtro.
+identify_origin <- function(df) {
+  vars <- c("Age", names(get_questionnaire_scales()))
+  intera <- rowSums(sapply(as.data.frame(df)[vars], function(x) x != round(x))) == 0
+  fine_blocco <- which(!intera)[1] - 1
+  factor(ifelse(seq_len(nrow(df)) <= fine_blocco, "questionario", "SMOTE"),
+         levels = c("questionario", "SMOTE"))
+}
+
+# Assegna a ogni variabile qualitativa il suo tipo e l'ordine delle modalità. Va richiamata
+# ogni volta che si rilegge il CSV: read_csv() restituisce testo e table() ordinerebbe
+# le modalità alfabeticamente (dispensa 2.2), cambiando la categoria di riferimento
+apply_types <- function(df) {
+  df <- as.data.frame(df)
+  frequenza <- c("no", "Sometimes", "Frequently", "Always")
+  df$Gender <- factor(df$Gender, levels = c("Female", "Male"))
+  for (v in c("family_history_with_overweight", "FAVC", "SMOKE", "SCC")) {
+    df[[v]] <- factor(df[[v]], levels = c("no", "yes"))
+  }
+  df$CAEC <- factor(df$CAEC, levels = frequenza)
+  df$CALC <- factor(df$CALC, levels = frequenza)
+  df$MTRANS <- factor(df$MTRANS, levels = c("Automobile", "Motorbike", "Public_Transportation",
+                                            "Bike", "Walking"))
+  if ("CALC_gruppo" %in% names(df)) {
+    df$CALC_gruppo <- factor(df$CALC_gruppo, levels = c("no", "Sometimes", "Frequently_o_Always"))
+  }
+  if ("MTRANS_gruppo" %in% names(df)) {
+    df$MTRANS_gruppo <- factor(df$MTRANS_gruppo,
+                               levels = c("Mezzo_privato", "Trasporto_pubblico", "A_piedi_o_bici"))
+  }
+  # Il target arriva come 0/1 dal file grezzo e come No/Yes dal CSV già preparato
+  df$target <- if (is.numeric(df$target)) {
+    factor(df$target, levels = c(0, 1), labels = c("No", "Yes"))
+  } else {
+    factor(df$target, levels = c("No", "Yes"))
+  }
+  if ("origine" %in% names(df)) df$origine <- factor(df$origine, levels = c("questionario", "SMOTE"))
+  df
+}
+
+# Prepara il dataset grezzo senza alterarne i valori: aggiunge origine e BMI, affianca alle
+# colonne originali le versioni accorpate delle categorie rare e assegna i tipi.
+# Non arrotonda nulla: nei questionari i valori sono già interi, e arrotondare le righe SMOTE
+# creerebbe modalità che nei questionari non esistono (per esempio NCP = 2)
 engineer_features <- function(df) {
-  df %>%
-    dplyr::mutate(
-      BMI = Weight / (Height^2),
-      Age = round(Age),
-      FCVC = round(FCVC),
-      NCP = round(NCP),
-      CH2O = round(CH2O),
-      FAF = round(FAF),
-      TUE = round(TUE),
-      Gender = factor(Gender),
-      family_history_with_overweight = factor(family_history_with_overweight, levels = c("no", "yes")),
-      FAVC = factor(FAVC, levels = c("no", "yes")),
-      SMOKE  = factor(SMOKE, levels = c("no", "yes")),
-      SCC = factor(SCC, levels = c("no", "yes")),
-      MTRANS = factor(MTRANS),
-      CAEC = factor(CAEC, levels = c("no", "Sometimes", "Frequently", "Always")),
-      CALC = dplyr::case_when(
-        CALC %in% c("Frequently", "Always") ~ "Frequently_o_Always",
-        TRUE ~ CALC
-      ),
-      CALC = factor(CALC, levels = c("no", "Sometimes", "Frequently_o_Always")),
-      target = factor(target, levels = c(0, 1), labels = c("No", "Yes"))
-    )
+  df <- as.data.frame(df)
+  df$origine <- identify_origin(df)
+  df$BMI <- df$Weight / df$Height^2
+  # CALC = Always compare una sola volta nei questionari: la unisco a Frequently
+  df$CALC_gruppo <- ifelse(df$CALC %in% c("Frequently", "Always"), "Frequently_o_Always", df$CALC)
+  # Bike (7 casi) e Motorbike (11) sono l'1,4% e il 2,2% dei questionari: incrociate con un'altra
+  # variabile danno frequenze attese sotto 5 (cap. 14). Raggruppo i mezzi secondo lo sforzo fisico
+  # che richiedono, lasciando intatta la colonna MTRANS originale
+  gruppi_mtrans <- c(Automobile = "Mezzo_privato", Motorbike = "Mezzo_privato",
+                     Public_Transportation = "Trasporto_pubblico",
+                     Walking = "A_piedi_o_bici", Bike = "A_piedi_o_bici")
+  df$MTRANS_gruppo <- unname(gruppi_mtrans[df$MTRANS])
+  apply_types(df)
+}
+
+# Limiti di plausibilità fisiologica per le variabili quantitative: servono a trovare valori
+# impossibili, non valori insoliti (quelli li cerca la regola del boxplot)
+get_plausible_ranges <- function() {
+  list(Age = c(10, 100), Height = c(1.30, 2.20), Weight = c(30, 250))
+}
+
+# Regola del boxplot (dispensa 3.4 / 4.5): sono anomali i valori oltre Q1 - 1,5 IQR e Q3 + 1,5 IQR
+boxplot_rule <- function(x) {
+  q <- unname(quantile(x, c(0.25, 0.75)))
+  iqr <- q[2] - q[1]
+  c(Q1 = q[1], Q3 = q[2], limite_inf = q[1] - 1.5 * iqr, limite_sup = q[2] + 1.5 * iqr,
+    n_anomali = sum(x < q[1] - 1.5 * iqr | x > q[2] + 1.5 * iqr))
+}
+
+# Rilegge il dataset preparato e gli riassegna i tipi
+load_features <- function() {
+  apply_types(load_processed("df_features"))
 }
 
 # Salva un data frame come CSV dentro data/processed/, così che gli script successivi possano ricaricarlo senza rifare i calcoli

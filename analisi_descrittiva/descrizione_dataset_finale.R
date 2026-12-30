@@ -4,7 +4,7 @@ if (!requireNamespace("here", quietly = TRUE)) {
 source(here::here("analisi_descrittiva", "setup.R"))
 
 df <- tryCatch(
-  load_processed("df_features"),
+  load_features(),
   error = function(e) engineer_features(load_raw_data())
 )
 # Statistiche descrittive e frequenze per il dataset finale, utile per la documentazione del progetto
