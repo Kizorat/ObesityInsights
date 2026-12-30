@@ -12,37 +12,31 @@ load_raw_data <- function(path = here::here("dataset", "Obesity_onevsrest_5.csv"
   readr::read_csv(path, show_col_types = FALSE)
 }
 
-# Nomi delle variabili continue (numeriche) del dataset
-get_continuous_vars <- function() {
-  c("Age", "Height", "Weight", "FCVC", "NCP", "CH2O", "FAF", "TUE")
+# Variabili per tipo. Le quantitative ammettono media, mediana e moda; le ordinali
+# moda e mediana; le nominali solo la moda. BMI è quantitativa derivata da Weight e Height
+get_quantitative_vars <- function() c("Age", "Height", "Weight", "BMI")
+get_ordinal_vars <- function() c(names(get_questionnaire_scales()), "CAEC", "CALC_gruppo")
+get_nominal_vars <- function() {
+  c("Gender", "family_history_with_overweight", "FAVC", "SMOKE", "SCC", "MTRANS_gruppo", "target")
+}
+# Abitudini di vita: le variabili su cui si interviene con la prevenzione
+get_habit_vars <- function() {
+  c("FAVC", "FCVC", "NCP", "CAEC", "SMOKE", "CH2O", "SCC", "FAF", "TUE", "CALC_gruppo", "MTRANS_gruppo")
 }
 
-# Nomi delle variabili categoriche, target incluso
-get_categorical_vars <- function() {
-  c("Gender", "family_history_with_overweight", "FAVC", "CAEC",
-    "SMOKE", "SCC", "CALC", "MTRANS", "target")
-}
+# Momento centrato campionario di ordine k, con divisore n
+central_moment <- function(x, k) mean((x - mean(x))^k)
 
-# Nomi delle variabili categoriche escluso il target (solo i predittori)
-get_categorical_predictors <- function() {
-  setdiff(get_categorical_vars(), "target")
-}
+# Skewness campionaria m3 / m2^(3/2)
+skewness_manual <- function(x) central_moment(x, 3) / central_moment(x, 2)^(3 / 2)
 
-# Conta quante osservazioni di x sono outlier secondo la regola IQR, fuori dall'intervallo [Q1 - 1.5*IQR, Q3 + 1.5*IQR]
-check_outliers_iqr <- function(x) {
-  q1 <- quantile(x, 0.25, na.rm = TRUE)
-  q3 <- quantile(x, 0.75, na.rm = TRUE)
-  iqr <- q3 - q1
-  sum(x < q1 - 1.5 * iqr | x > q3 + 1.5 * iqr, na.rm = TRUE)
-}
+# Curtosi campionaria m4 / m2^2 - 3: 0 come la normale, > 0 più piccata
+kurtosis_manual <- function(x) central_moment(x, 4) / central_moment(x, 2)^2 - 3
 
-# Calcola l'indice di asimmetria (skewness) di un campione a mano, senza dipendere da pacchetti esterni
-skewness_manual <- function(x) {
-  x <- x[!is.na(x)]
-  n <- length(x)
-  m <- mean(x)
-  s <- sd(x)
-  (sum((x - m)^3) / n) / s^3
+# Moda: la modalità (o le modalità) con frequenza massima
+moda <- function(x) {
+  f <- table(x)
+  paste(names(f)[f == max(f)], collapse = ", ")
 }
 
 # Percentuale di valori di x che non sono numeri interi
@@ -62,54 +56,40 @@ count_decimals <- function(x) {
   nchar(sub("^[^.]*\\.", "", testo))
 }
 
-# Costruisce una tabella riassuntiva (media, mediana, sd, min, max, asimmetria, ecc.) per ciascuna variabile continua indicata
-describe_continuous <- function(df, vars = get_continuous_vars()) {
+# Indici di sintesi di una variabile quantitativa: posizione, dispersione e forma
+describe_quantitative <- function(df, vars = get_quantitative_vars()) {
   righe <- lapply(vars, function(v) {
     x <- df[[v]]
-    data.frame(
-      variabile = v,
-      n = sum(!is.na(x)),
-      mancanti = sum(is.na(x)),
-      media = mean(x, na.rm = TRUE),
-      mediana = median(x, na.rm = TRUE),
-      sd = sd(x, na.rm = TRUE),
-      min = min(x, na.rm = TRUE),
-      q1 = as.numeric(quantile(x, 0.25, na.rm = TRUE)),
-      q3 = as.numeric(quantile(x, 0.75, na.rm = TRUE)),
-      max = max(x, na.rm = TRUE),
-      asimmetria = skewness_manual(x),
-      pct_non_intero = pct_non_integer(x)
-    )
+    q <- unname(quantile(x, c(0.25, 0.5, 0.75)))
+    data.frame(variabile = v, n = length(x), media = mean(x), mediana = q[2],
+               varianza = var(x), dev_std = sd(x), coeff_var = sd(x) / abs(mean(x)),
+               min = min(x), Q1 = q[1], Q3 = q[3], max = max(x), IQR = q[3] - q[1],
+               skewness = skewness_manual(x), curtosi = kurtosis_manual(x))
   })
-  out <- do.call(rbind, righe)
-  out[, -1] <- round(out[, -1], 2)
+  do.call(rbind, righe)
+}
+
+# Distribuzione di frequenza di una variabile qualitativa o discreta: frequenze
+# assolute e relative, più le cumulate se la variabile è ordinabile
+frequency_table <- function(x, cumulate = FALSE) {
+  f <- table(x)
+  out <- data.frame(modalita = names(f), freq_ass = as.vector(f),
+                    freq_rel = as.vector(f) / sum(f))
+  if (cumulate) {
+    out$freq_ass_cum <- cumsum(out$freq_ass)
+    out$freq_rel_cum <- cumsum(out$freq_rel)
+  }
   out
 }
 
-# Restituisce le categorie di x la cui frequenza percentuale è sotto soglia (default < 1%), utile per individuare categorie rare
-rare_categories <- function(x, soglia = 1) {
-  p <- round(prop.table(table(x)) * 100, 2)
-  p[p < soglia]
+# Mediana di una variabile ordinabile: la prima modalità con frequenza relativa cumulata >= 0,5
+mediana_ordinale <- function(x) {
+  f <- cumsum(table(x)) / length(x)
+  names(f)[which(f >= 0.5)[1]]
 }
 
-# Confronta una variabile continua x tra i due gruppi No/Yes del target: normalità (Shapiro), omogeneità delle varianze (var.test), test di Welch e di Wilcoxon
-compare_continuous_by_group <- function(x, group) {
-  group <- factor(group)
-  gruppi <- split(x, group)
-  shapiro_p <- vapply(gruppi, function(g) {
-    g <- g[!is.na(g)]
-    if (length(g) >= 3 && length(g) <= 5000) shapiro.test(g)$p.value else NA_real_
-  }, numeric(1))
-
-  data.frame(
-    media_per_gruppo = paste(round(vapply(gruppi, mean, numeric(1), na.rm = TRUE), 2), collapse = " vs "),
-    shapiro_p_min = round(min(shapiro_p, na.rm = TRUE), 4),
-    var_test_p = round(var.test(x ~ group)$p.value, 4),
-    welch_p = round(t.test(x ~ group)$p.value, 4),
-    wilcoxon_p = round(wilcox.test(x ~ group)$p.value, 4)
-  )
-}
-
+# Le due funzioni seguenti (chi-quadro di indipendenza, test di Fisher, V di Cramér) servono solo
+# ai vecchi script di RQ3: vanno eliminate quando RQ3 sarà riscritta.
 # Testa l'associazione tra una variabile categorica x e il target y: chi-quadro se le frequenze attese sono tutte >= 5, altrimenti test esatto di Fisher
 screen_categorical <- function(x, y) {
   tab <- table(x, y)
@@ -135,21 +115,56 @@ cramer_v <- function(tab) {
   as.numeric(sqrt(chi2 / (n * (k - 1))))
 }
 
-# Disegna un pie chart se la variabile ha meno di 4 categorie, altrimenti un barplot, piu' leggibile quando le etichette sono numerose
-plot_categorical <- function(x, main = "") {
-  tab <- sort(table(x), decreasing = TRUE)
-  if (length(tab) >= 4) {
-    barplot(tab, main = main, col = "#2a78d6", border = "white",
-            las = 2, cex.names = 0.9)
+# Colori comuni a tutte le figure
+colori <- c(blu = "#2a78d6", arancio = "#eb6834", verde = "#34a853", giallo = "#f9ab00",
+            grigio = "#7f7f7f")
+
+# Grafico di frequenza di una variabile qualitativa: torta se ha due modalità,
+# barre altrimenti. Le modalità di una variabile ordinabile restano nel loro ordine
+plot_qualitative <- function(x, main = "") {
+  f <- table(x)
+  if (length(f) == 2) {
+    pie(f, main = main, col = colori[c("blu", "arancio")], border = "white",
+        labels = paste0(names(f), ": ", round(100 * f / sum(f), 1), "%"))
   } else {
-    palette_pie <- c("#2a78d6", "#eb6834", "#34a853", "#f9ab00")
-    pie(tab, main = main, col = palette_pie[seq_along(tab)],
-        labels = paste0(names(tab), ": ", round(100 * tab / sum(tab), 1), "%"))
+    barplot(100 * f / sum(f), main = main, col = colori["blu"], border = "white",
+            ylab = "frequenza relativa (%)", las = 1)
   }
 }
 
+# Diagramma di Pareto senza il pacchetto qcc: barre in ordine decrescente
+# di frequenza e spezzata delle frequenze relative cumulate
+plot_pareto <- function(x, main = "") {
+  f <- sort(table(x), decreasing = TRUE)
+  cum <- 100 * cumsum(f) / sum(f)
+  par(mar = c(12, 5, 4, 5))
+  pos <- barplot(f, main = main, col = colori["blu"], border = "white", las = 2,
+                 ylim = c(0, max(f) * 1.1), ylab = "frequenza assoluta")
+  par(new = TRUE)
+  plot(pos, cum, type = "b", pch = 19, col = colori["arancio"], axes = FALSE, xlab = "", ylab = "",
+       xlim = range(pos) + c(-0.6, 0.6), ylim = c(0, 100))
+  axis(4, at = seq(0, 100, 20), labels = paste0(seq(0, 100, 20), "%"), las = 1)
+  mtext("frequenza relativa cumulata", side = 4, line = 3.5)
+}
+
+# Istogramma con densità kernel, boxplot e funzione di distribuzione empirica di una variabile
+# quantitativa, affiancati
+plot_quantitative <- function(x, nome, unita = "") {
+  etichetta <- if (unita == "") nome else paste0(nome, " (", unita, ")")
+  par(mfrow = c(1, 3), mar = c(5, 5, 4, 1), cex.main = 1.4, cex.lab = 1.3, cex.axis = 1.2)
+  dens <- density(x)
+  # L'asse verticale deve contenere sia le barre sia la curva di densità
+  altezza_max <- max(hist(x, plot = FALSE)$density, dens$y)
+  hist(x, freq = FALSE, col = colori["blu"], border = "white", main = paste("Istogramma di", nome),
+       xlab = etichetta, ylab = "densità", ylim = c(0, altezza_max * 1.05))
+  lines(dens, col = colori["arancio"], lwd = 2)
+  boxplot(x, col = colori["blu"], main = paste("Boxplot di", nome), ylab = etichetta)
+  plot(ecdf(x), do.points = FALSE, verticals = TRUE, col = colori["blu"], lwd = 2,
+       main = paste("Funzione di distribuzione empirica di", nome), xlab = etichetta, ylab = "F(x)")
+}
+
 # Origine di ogni riga: "questionario" oppure "SMOTE".
-# SMOTE genera x_nuovo = (1 - lambda) x_i + lambda x_vicino con lambda ~ U(0,1) (SAD_full, def. 15.3.3):
+# SMOTE genera x_nuovo = (1 - lambda) x_i + lambda x_vicino con lambda ~ U(0,1):
 # un valore intero esce solo se i due record di partenza coincidono, quindi le righe con decimali in età
 # o nelle scale del questionario sono interpolazioni. Nel file le righe intere formano un blocco iniziale
 # contiguo: sono questionari le righe fino all'ultima di quel blocco, generate tutte le successive.
@@ -164,7 +179,7 @@ identify_origin <- function(df) {
 
 # Assegna a ogni variabile qualitativa il suo tipo e l'ordine delle modalità. Va richiamata
 # ogni volta che si rilegge il CSV: read_csv() restituisce testo e table() ordinerebbe
-# le modalità alfabeticamente (dispensa 2.2), cambiando la categoria di riferimento
+# le modalità alfabeticamente, cambiando la categoria di riferimento
 apply_types <- function(df) {
   df <- as.data.frame(df)
   frequenza <- c("no", "Sometimes", "Frequently", "Always")
@@ -204,7 +219,7 @@ engineer_features <- function(df) {
   # CALC = Always compare una sola volta nei questionari: la unisco a Frequently
   df$CALC_gruppo <- ifelse(df$CALC %in% c("Frequently", "Always"), "Frequently_o_Always", df$CALC)
   # Bike (7 casi) e Motorbike (11) sono l'1,4% e il 2,2% dei questionari: incrociate con un'altra
-  # variabile danno frequenze attese sotto 5 (cap. 14). Raggruppo i mezzi secondo lo sforzo fisico
+  # variabile danno frequenze attese sotto 5. Raggruppo i mezzi secondo lo sforzo fisico
   # che richiedono, lasciando intatta la colonna MTRANS originale
   gruppi_mtrans <- c(Automobile = "Mezzo_privato", Motorbike = "Mezzo_privato",
                      Public_Transportation = "Trasporto_pubblico",
@@ -219,7 +234,7 @@ get_plausible_ranges <- function() {
   list(Age = c(10, 100), Height = c(1.30, 2.20), Weight = c(30, 250))
 }
 
-# Regola del boxplot (dispensa 3.4 / 4.5): sono anomali i valori oltre Q1 - 1,5 IQR e Q3 + 1,5 IQR
+# Regola del boxplot: sono anomali i valori oltre Q1 - 1,5 IQR e Q3 + 1,5 IQR
 boxplot_rule <- function(x) {
   q <- unname(quantile(x, c(0.25, 0.75)))
   iqr <- q[2] - q[1]

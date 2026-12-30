@@ -1,23 +1,46 @@
+# Scheda delle variabili del dataset preparato: tipo, valori osservati nei
+# questionari e indici leciti. Eseguire dopo data_quality.R.
 if (!requireNamespace("here", quietly = TRUE)) {
   install.packages("here", repos = "https://cloud.r-project.org")
 }
 source(here::here("analisi_descrittiva", "setup.R"))
 
-df <- tryCatch(
-  load_features(),
-  error = function(e) engineer_features(load_raw_data())
+df <- load_features()
+quest <- df[df$origine == "questionario", ]
+
+cat("\nRighe per origine e target\n")
+print(addmargins(table(df$origine, target = df$target)))
+
+descrizioni <- c(
+  Gender = "sesso", Age = "età (anni)", Height = "altezza (m)", Weight = "peso (kg)",
+  BMI = "indice di massa corporea (kg/m²), derivato", family_history_with_overweight =
+    "familiari in sovrappeso", FAVC = "consumo frequente di cibi ipercalorici",
+  FCVC = "frequenza di consumo di verdure", NCP = "numero di pasti principali",
+  CAEC = "cibo fuori pasto", SMOKE = "fumo", CH2O = "acqua bevuta al giorno",
+  SCC = "monitoraggio delle calorie", FAF = "frequenza di attività fisica",
+  TUE = "tempo davanti a dispositivi elettronici", CALC_gruppo = "consumo di alcol (accorpato)",
+  MTRANS_gruppo = "mezzo di trasporto (accorpato)", target = "obesità di tipo II"
 )
-# Statistiche descrittive e frequenze per il dataset finale, utile per la documentazione del progetto
-cat("\nStatistiche descrittive — dataset finale, continue + BMI\n")
-print(describe_continuous(df, vars = c(get_continuous_vars(), "BMI")))
-# Frequenze per le variabili categoriche
-cat("\nFrequenze — dataset finale, categoriche\n")
-for (v in get_categorical_vars()) {
-  cat("\n", v, "\n")
-  print(table(df[[v]]))
-  print(round(prop.table(table(df[[v]])) * 100, 1))
+tipo <- function(v) {
+  if (v %in% get_quantitative_vars()) return("quantitativa continua")
+  if (v %in% get_ordinal_vars()) return("qualitativa ordinale")
+  if (nlevels(quest[[v]]) == 2) "qualitativa nominale binaria" else "qualitativa nominale"
 }
-# Bilanciamento del target
-cat("\nBilanciamento del target — dataset finale\n")
-print(table(df$target))
-print(round(prop.table(table(df$target)) * 100, 1))
+indici_leciti <- c("quantitativa continua" = "media, mediana, varianza, quantili, forma",
+                   "qualitativa ordinale" = "moda, mediana, quantili",
+                   "qualitativa nominale binaria" = "moda", "qualitativa nominale" = "moda")
+valori <- function(v) {
+  x <- quest[[v]]
+  if (v %in% get_quantitative_vars()) return(paste(round(min(x), 2), "–", round(max(x), 2)))
+  paste(names(table(x))[table(x) > 0], collapse = ", ")
+}
+
+scheda <- data.frame(
+  variabile = names(descrizioni), descrizione = unname(descrizioni),
+  tipo = sapply(names(descrizioni), tipo),
+  valori_nei_questionari = sapply(names(descrizioni), valori), row.names = NULL
+)
+scheda$indici_leciti <- unname(indici_leciti[scheda$tipo])
+cat("\nScheda delle variabili\n")
+print(scheda, right = FALSE)
+save_processed(scheda, "scheda_variabili")

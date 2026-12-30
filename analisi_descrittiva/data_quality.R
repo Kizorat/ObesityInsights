@@ -1,6 +1,6 @@
 # Preparazione dei dati: origine delle righe, controlli di qualità sui questionari, tipi delle
 # variabili. Le analisi sulle persone si fanno sui questionari; le righe SMOTE restano nel file,
-# marcate, per il confronto fra dati reali e dati generati (cap. 15 di SAD_full).
+# marcate, per il confronto fra dati reali e dati generati.
 if (!requireNamespace("here", quietly = TRUE)) {
   install.packages("here", repos = "https://cloud.r-project.org")
 }
@@ -48,7 +48,7 @@ save_processed(data.frame(variabile = rownames(anomali), round(anomali, 3), row.
                "anomali_questionari")
 
 # Categorie rare: meno di 5 casi nei questionari. Il criterio del chi-quadrato chiede frequenze
-# attese di almeno 5 (cap. 14), e su pochi casi le frequenze condizionate non sono affidabili
+# attese di almeno 5, e su pochi casi le frequenze condizionate non sono affidabili
 cat("\nCategorie con meno di 5 casi nei questionari\n")
 for (v in c("Gender", "family_history_with_overweight", "FAVC", "CAEC", "SMOKE", "SCC",
             "CALC", "MTRANS", "CALC_gruppo", "MTRANS_gruppo")) {
